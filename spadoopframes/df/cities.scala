@@ -63,12 +63,8 @@ object Q3 {
 
         // cache() makes spark parse every column, so the corrupt flag is reliable
         // even when a later query only uses the zip column
-        // keep a line if spark parsed it cleanly, or if the only thing missing is the zip list
-        // (a city with 0 zips), as long as it still has a name, state and county
         raw.cache()
-            .filter(col("corrupt").isNull ||
-                    (col("zip").isNull && col("name").isNotNull &&
-                     col("state").isNotNull && col("county").isNotNull))
+            .filter(col("corrupt").isNull)
             .drop("corrupt")
     }
 

@@ -21,29 +21,16 @@ object Q2 {
         sc.textFile("/datasets/cities")
     }
 
-    def isIntOrEmpty(x: String): Boolean = {
-        x.isEmpty || x.matches("-?[0-9]+")
-    }
-
-    def isGoodLine(fields: Array[String]): Boolean = {
-        // well formed: 6 fields, numeric (or empty) population and id
-        val wellFormed = fields.length == 6 &&
-                         isIntOrEmpty(fields(3).trim) &&
-                         isIntOrEmpty(fields(5).trim)
-        // a city with no zips is also fine as long as it has a name, state and county
-        val noZips = fields.length >= 3 &&
-                     (fields.length < 5 || fields(4).trim.isEmpty) &&
-                     fields(0).trim.nonEmpty && fields(1).trim.nonEmpty && fields(2).trim.nonEmpty
-        wellFormed || noZips
-    }
-
     def doCity(input: RDD[String]): RDD[(Int, Int)] = {
-        // fields: name, state, county, population, zips, id
+        // fields: city, state abbreviation, state, county, population, zip codes, id
+        // the "Source:" line, the header line and malformed lines do not have a numeric id
         input
             .map(line => line.split("\t", -1))
-            .filter(fields => isGoodLine(fields))
+            .filter(fields => fields.length == 7 &&
+                              fields(6).trim.nonEmpty &&
+                              fields(6).trim.forall(c => c.isDigit))
             .map(fields => {
-                val zips = if (fields.length < 5) "" else fields(4).trim
+                val zips = fields(5).trim
                 val zipCount = if (zips.isEmpty) 0 else zips.split("\\s+").length
                 (zipCount, 1)
             })
@@ -52,15 +39,15 @@ object Q2 {
 
     def getTestRDD(sc: SparkContext): RDD[String] = {
         val lines = Seq(
-            "CityA\tPA\tCountyA\t1000\t\t1",
-            "CityB\tPA\tCountyB\t2000\t16801\t2",
-            "CityC\tPA\tCountyC\t3000\t16801 16802\t3",
-            "CityD\tOH\tCountyD\t4000\t44101 44102\t4",
-            "CityE\tOH\tCountyE\t5000\t44201 44202 44203\t5",
-            "CityF\tOH\tCountyF\t\t\t6",
-            "BADLINE\tonly_two_fields",
-            "BAD2\tPA\tCountyZ\t10\t16801",
-            "BAD3\tPA\tCountyZ\tabc\t16801\t9"
+            "Source: https://simplemaps.com/data/us-cities",
+            "City\tState Abbreviation\tState\tCounty\tPopulation\tZip Codes (space separated)\tID",
+            "CityA\tPA\tPennsylvania\tCountyA\t1000\t\t1",
+            "CityB\tPA\tPennsylvania\tCountyB\t2000\t16801\t2",
+            "CityC\tPA\tPennsylvania\tCountyC\t3000\t16801 16802\t3",
+            "CityD\tOH\tOhio\tCountyD\t4000\t44101 44102\t4",
+            "CityE\tOH\tOhio\tCountyE\t5000\t44201 44202 44203\t5",
+            "CityF\tOH\tOhio\tCountyF\t\t\t6",
+            "BADLINE\tonly_two_fields"
         )
         sc.parallelize(lines)
     }

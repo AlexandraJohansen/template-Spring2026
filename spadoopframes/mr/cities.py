@@ -3,22 +3,12 @@ from mrjob.job import MRJob
 class CityZipCount(MRJob):
 
     def mapper(self, _, line):
-        # fields: name, state, county, population, zips, id
+        # fields: city, state abbreviation, state, county, population, zip codes, id
         fields = line.rstrip('\n').split('\t')
-        n = len(fields)
-        # well formed: 6 fields, numeric (or empty) population and id
-        well_formed = False
-        if n == 6:
-            pop = fields[3].strip()
-            cid = fields[5].strip()
-            well_formed = ((pop == '' or pop.lstrip('-').isdigit()) and
-                           (cid == '' or cid.lstrip('-').isdigit()))
-        # a city with no zips is also fine as long as it has a name, state and county
-        no_zips = (n >= 3 and (n < 5 or fields[4].strip() == '') and
-                   fields[0].strip() != '' and fields[1].strip() != '' and fields[2].strip() != '')
-        if not (well_formed or no_zips):
+        # skips the "Source:" line, the header line and any other malformed line
+        if len(fields) != 7 or not fields[6].strip().isdigit():
             return
-        zips = fields[4].strip() if n >= 5 else ''
+        zips = fields[5].strip()
         if zips == '':
             zip_count = 0
         else:

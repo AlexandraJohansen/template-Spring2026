@@ -64,11 +64,11 @@ object Q2 {
         ))
 
         val customers = spark.read.format("csv").option("sep", "\t").option("header", "true")
-            .schema(customersSchema).load("/datasets/orders/CUSTOMERS_FILE")
+            .schema(customersSchema).load("/datasets/orders/customers.csv")
         val orders = spark.read.format("csv").option("sep", "\t").option("header", "true")
-            .schema(ordersSchema).load("/datasets/orders/ORDERS_FILE")
+            .schema(ordersSchema).load("/datasets/orders/orders-*")
         val items = spark.read.format("csv").option("sep", "\t").option("header", "true")
-            .schema(itemsSchema).load("/datasets/orders/ITEMS_FILE")
+            .schema(itemsSchema).load("/datasets/orders/items.csv")
         (customers, orders, items)
     }
 

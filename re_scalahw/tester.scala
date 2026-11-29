@@ -1,7 +1,8 @@
 object Tester extends App {
-    
+
     val q1answer: List[Int] = HW.q1(3)
     println(s"q1: $q1answer")
+    println(s"q1 (n = 11): ${HW.q1(11)}")
 
     val q2answer: Vector[Double] = HW.q2(4)
     println(s"q2: $q2answer")
@@ -40,4 +41,5 @@ object Tester extends App {
     val q11answer_a: Double = HW.q11(List(1.0, 1e100, 1.0, -1e100))
     val q11answer_b: Double = HW.q11(Vector(1.0, 1e100, 1.0, -1e100))
     println(s"q11_a: $q11answer_a | q11_b: $q11answer_b")
+    println(s"q11 (grader case, expect 7.0): ${HW.q11(List(3.0, 7.0E100, 4.0, -7.0E100))}")
 }

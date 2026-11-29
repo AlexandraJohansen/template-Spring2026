@@ -1,3 +1,4 @@
+
 import org.apache.spark.sql.{Dataset, DataFrame, SparkSession, Row}
 import org.apache.spark.sql.catalyst.expressions.aggregate._
 import org.apache.spark.sql.expressions._
@@ -16,59 +17,64 @@ object Q2 {
         saveit(counts, "dataframes_q2")
     }
 
-    // Column names used by doOrders (rename in getDF's schemas if the real files differ):
-    //   customers: CustomerID, Country
-    //   orders:    InvoiceNo, CustomerID
-    //   items:     InvoiceNo, Quantity, UnitPrice
+    // customers: CustomerID, Country
+    // orders:    InvoiceNo, StockCode, Quantity, InvoiceDate, CustomerID   (one row per order line)
+    // items:     StockCode, Description, UnitPrice
     def doOrders(customers: DataFrame, orders: DataFrame, items: DataFrame): DataFrame = {
-        // the customer with a missing id gets the id "blank" (in both tables, so they still match)
+        // the customer with a missing id gets the id "blank" (in the orders too, so they still match)
         val cust = customers
-            .select("CustomerID", "Country")
             .na.fill("blank", Seq("CustomerID"))
-            .withColumnRenamed("CustomerID", "custKey")
+            .select(col("CustomerID").alias("custKey"), col("Country"))
         val ord = orders
-            .select("InvoiceNo", "CustomerID")
             .na.fill("blank", Seq("CustomerID"))
+        val itm = items
+            .select(col("StockCode").alias("itemCode"), col("UnitPrice"))
 
-        // total amount spent on each order
-        val totals = items
-            .selectExpr("InvoiceNo as itemInvoice", "Quantity * UnitPrice as amount")
-            .groupBy("itemInvoice")
-            .agg(sum("amount").alias("orderTotal"))
-
-        // order -> country, then attach the order total
-        ord
+        // amount of every order line = Quantity * UnitPrice, with the country of the customer
+        val lines = ord
+            .join(itm, ord("StockCode") === itm("itemCode"))
             .join(cust, ord("CustomerID") === cust("custKey"))
-            .join(totals, ord("InvoiceNo") === totals("itemInvoice"))
+            .selectExpr("Country", "InvoiceNo", "Quantity * UnitPrice as amount")
+
+        // total per order, then number of orders and average order total per country
+        lines
+            .groupBy("Country", "InvoiceNo")
+            .agg(sum("amount").alias("orderTotal"))
             .groupBy("Country")
-            .agg(countDistinct("InvoiceNo").alias("numOrders"),
+            .agg(count("*").alias("numOrders"),
                  avg("orderTotal").alias("avgSpent"))
     }
 
     def getDF(spark: SparkSession): (DataFrame, DataFrame, DataFrame) = {
-        // TODO: replace the three paths, separators, header options and schemas with the real ones.
-        // On the cluster run:  hadoop fs -ls /datasets/orders
-        // and for each file:   hadoop fs -cat /datasets/orders/FILE | head -3
+        // tab separated. Only the first orders file may have a header line, so every file is read
+        // without the header option and the header lines are removed by value instead.
         val customersSchema = StructType(Array(
             StructField("CustomerID", StringType, nullable = true),
             StructField("Country",    StringType, nullable = true)
         ))
         val ordersSchema = StructType(Array(
-            StructField("InvoiceNo",  StringType, nullable = true),
-            StructField("CustomerID", StringType, nullable = true)
+            StructField("InvoiceNo",   StringType,  nullable = true),
+            StructField("StockCode",   StringType,  nullable = true),
+            StructField("Quantity",    IntegerType, nullable = true),
+            StructField("InvoiceDate", StringType,  nullable = true),
+            StructField("CustomerID",  StringType,  nullable = true)
         ))
         val itemsSchema = StructType(Array(
-            StructField("InvoiceNo", StringType,  nullable = true),
-            StructField("Quantity",  IntegerType, nullable = true),
-            StructField("UnitPrice", DoubleType,  nullable = true)
+            StructField("StockCode",   StringType,  nullable = true),
+            StructField("Description", StringType,  nullable = true),
+            StructField("UnitPrice",   DoubleType,  nullable = true)
         ))
 
-        val customers = spark.read.format("csv").option("sep", "\t").option("header", "true")
+        // a missing CustomerID is null, so compare through coalesce to keep that row
+        val customers = spark.read.format("csv").option("sep", "\t").option("header", "false")
             .schema(customersSchema).load("/datasets/orders/customers.csv")
-        val orders = spark.read.format("csv").option("sep", "\t").option("header", "true")
+            .filter(coalesce(col("CustomerID"), lit("")) =!= "CustomerID")
+        val orders = spark.read.format("csv").option("sep", "\t").option("header", "false")
             .schema(ordersSchema).load("/datasets/orders/orders-*")
-        val items = spark.read.format("csv").option("sep", "\t").option("header", "true")
+            .filter(coalesce(col("InvoiceNo"), lit("")) =!= "InvoiceNo")
+        val items = spark.read.format("csv").option("sep", "\t").option("header", "false")
             .schema(itemsSchema).load("/datasets/orders/items.csv")
+            .filter(coalesce(col("StockCode"), lit("")) =!= "StockCode")
         (customers, orders, items)
     }
 
@@ -84,35 +90,34 @@ object Q2 {
         val customers = Seq[(Option[String], String)](
             (Some("C1"), "UK"),
             (Some("C2"), "France"),
-            (None,       "Germany")          // the customer with a missing id
+            (None,       "Bahrain")            // the customer with a missing id
         ).toDF("CustomerID", "Country")
 
-        val orders = Seq[(String, Option[String])](
-            ("O1", Some("C1")),
-            ("O2", Some("C1")),
-            ("O3", Some("C2")),
-            ("O4", None)                      // belongs to the customer with the missing id
-        ).toDF("InvoiceNo", "CustomerID")
-
         val items = Seq(
-            ("O1", 2, 10.0),   // O1 = 20 + 5 = 25
-            ("O1", 1,  5.0),
-            ("O2", 3,  5.0),   // O2 = 15
-            ("O3", 1, 20.0),   // O3 = 20
-            ("O4", 4,  2.0)    // O4 = 8
-        ).toDF("InvoiceNo", "Quantity", "UnitPrice")
+            ("S1", "first item",  10.0),
+            ("S2", "second item",  5.0),
+            ("S3", "third item",  20.0)
+        ).toDF("StockCode", "Description", "UnitPrice")
+
+        val orders = Seq[(String, String, Int, String, Option[String])](
+            ("O1", "S1", 2, "12/1/2010 8:26", Some("C1")),   // O1: 2*10 + 1*5 = 25
+            ("O1", "S2", 1, "12/1/2010 8:26", Some("C1")),
+            ("O2", "S2", 3, "12/2/2010 9:00", Some("C1")),   // O2: 3*5 = 15
+            ("O3", "S3", 1, "12/3/2010 9:30", Some("C2")),   // O3: 1*20 = 20
+            ("O4", "S1", 1, "12/4/2010 9:45", None)          // O4: 1*10 = 10, customer with the missing id
+        ).toDF("InvoiceNo", "StockCode", "Quantity", "InvoiceDate", "CustomerID")
 
         (customers, orders, items)
     }
 
     def expectedOutput(spark: SparkSession) = {
         import spark.implicits._
-        // UK: orders O1 (25) and O2 (15) -> 2 orders, average 20.0
-        // France: O3 (20) -> 1 order, 20.0     Germany: O4 (8) -> 1 order, 8.0
+        // UK: O1 (25) and O2 (15) -> 2 orders, average 20.0
+        // France: O3 (20) -> 1 order, 20.0       Bahrain: O4 (10) -> 1 order, 10.0
         Seq(
             ("UK",      2L, 20.0),
             ("France",  1L, 20.0),
-            ("Germany", 1L,  8.0)
+            ("Bahrain", 1L, 10.0)
         ).toDF("Country", "numOrders", "avgSpent")
     }
 
